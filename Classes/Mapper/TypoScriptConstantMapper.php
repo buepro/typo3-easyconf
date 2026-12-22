@@ -32,6 +32,7 @@ class TypoScriptConstantMapper extends AbstractMapper implements SingletonInterf
     public const TEMPLATE_TOKEN = '# The following line has been added automatically by the extension easyconf';
     public const PROPERTY_BUFFER_KEY = 'properties';
     public const SCRIPT_BUFFER_KEY = 'scripts';
+    public const RESTORE_INHERITED_VALUE_MARKER = '??';
 
     protected array $buffer = [self::PROPERTY_BUFFER_KEY => [], self::SCRIPT_BUFFER_KEY => []];
     protected string $storage = 'fileadmin/easyconf/Configuration/TypoScript/';
@@ -89,12 +90,16 @@ class TypoScriptConstantMapper extends AbstractMapper implements SingletonInterf
     public function bufferProperty(string $path, $value): MapperInterface
     {
         $this->removePropertyFromBuffer($path);
-        $mapAlways = ($fieldName = $this->propertyFieldMap->getFieldName($path)) !== null &&
-            (bool)(TcaUtility::getColumnConfiguration($fieldName)['mapAlways'] ?? false);
-        if ($mapAlways || $this->getInheritedProperty($path) !== $value) {
+        if ($this->isMapAlways($path) || $this->getProperty($path) !== $value) {
             $this->buffer[self::PROPERTY_BUFFER_KEY][$path] = $value;
         }
         return $this;
+    }
+
+    protected function isMapAlways(string $path): bool
+    {
+        return ($fieldName = $this->propertyFieldMap->getFieldName($path)) !== null &&
+            (bool)(TcaUtility::getColumnConfiguration($fieldName)['mapAlways'] ?? false);
     }
 
     public function removePropertyFromBuffer(string $path): MapperInterface
@@ -139,14 +144,55 @@ class TypoScriptConstantMapper extends AbstractMapper implements SingletonInterf
             $this->typoScriptService->getTemplateRow()['pid'],
             $this->typoScriptService->getTemplateRow()['uid']
         );
-        ksort($this->buffer[self::PROPERTY_BUFFER_KEY]);
-        foreach ($this->buffer[self::PROPERTY_BUFFER_KEY] as $path => $value) {
+        // Keep the constants from the file that aren't changed, e.g. constants not related to a field
+        $constants = array_replace($this->getFileConstants(), $this->buffer[self::PROPERTY_BUFFER_KEY]);
+        ksort($constants);
+        foreach ($constants as $path => $value) {
+            $path = (string)$path;
+            if (
+                $value === self::RESTORE_INHERITED_VALUE_MARKER ||
+                ($value === $this->getInheritedProperty($path) && !$this->isMapAlways($path))
+            ) {
+                continue;
+            }
             $content[] = sprintf('%s = %s', $path, $value);
         }
         foreach ($this->buffer[self::SCRIPT_BUFFER_KEY] as $value) {
             $content[] = $value;
         }
         return implode("\r\n", $content);
+    }
+
+    /**
+     * Returns the constants assignments (`path = value`) from the existing file. Comments and lines added
+     * as scripts are skipped.
+     *
+     * @return array<string, string>
+     */
+    protected function getFileConstants(): array
+    {
+        $lines = @file($this->getFileWithAbsolutePath(), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (!is_array($lines)) {
+            return [];
+        }
+        $scriptLines = [];
+        foreach ($this->buffer[self::SCRIPT_BUFFER_KEY] as $script) {
+            foreach (explode("\n", str_replace("\r", '', $script)) as $scriptLine) {
+                $scriptLines[trim($scriptLine)] = true;
+            }
+        }
+        $constants = [];
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if (
+                isset($scriptLines[$line]) ||
+                preg_match('/^([A-Za-z0-9_\-.]+)\s*=(.*)$/', $line, $matches) !== 1
+            ) {
+                continue;
+            }
+            $constants[$matches[1]] = trim($matches[2]);
+        }
+        return $constants;
     }
 
     protected function addImportStatementToTemplateRecord(): void
