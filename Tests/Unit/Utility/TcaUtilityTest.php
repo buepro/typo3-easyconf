@@ -17,7 +17,7 @@ use TYPO3\TestingFramework\Core\Unit\UnitTestCase;
 
 class TcaUtilityTest extends UnitTestCase
 {
-    public static function testGetFieldsDataProvider(): array
+    public static function getFieldsDataProvider(): array
     {
         $properties = ['foo', 'bar', 'fooBar', 'subpath.to.bazBar'];
         return [
@@ -61,7 +61,7 @@ class TcaUtilityTest extends UnitTestCase
     }
 
     /**
-     * @dataProvider testGetFieldsDataProvider
+     * @dataProvider getFieldsDataProvider
      */
     public function testGetFields(array $params, array $expected): void
     {
@@ -189,7 +189,7 @@ class TcaUtilityTest extends UnitTestCase
         self::assertSame($expected, $columns);
     }
 
-    public static function testExcludePropertiesDataProvider(): array
+    public static function excludePropertiesDataProvider(): array
     {
         $propertyList = 'foo, bar, fooBar, foo_bar';
         return [
@@ -203,7 +203,7 @@ class TcaUtilityTest extends UnitTestCase
     }
 
     /**
-     * @dataProvider testExcludePropertiesDataProvider
+     * @dataProvider excludePropertiesDataProvider
      */
     public function testExcludeProperties(string $propertyList, string $excluded, string $expected): void
     {

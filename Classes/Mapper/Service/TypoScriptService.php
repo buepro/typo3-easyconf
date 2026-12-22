@@ -20,13 +20,13 @@ use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\SingletonInterface;
 use TYPO3\CMS\Core\Site\Entity\Site;
 use TYPO3\CMS\Core\Site\SiteFinder;
+use TYPO3\CMS\Core\TypoScript\AST\Node\RootNode;
 use TYPO3\CMS\Core\TypoScript\IncludeTree\SysTemplateRepository;
 use TYPO3\CMS\Core\TypoScript\IncludeTree\SysTemplateTreeBuilder;
 use TYPO3\CMS\Core\TypoScript\IncludeTree\Traverser\ConditionVerdictAwareIncludeTreeTraverser;
 use TYPO3\CMS\Core\TypoScript\IncludeTree\Visitor\IncludeTreeCommentAwareAstBuilderVisitor;
 use TYPO3\CMS\Core\TypoScript\IncludeTree\Visitor\IncludeTreeConditionEnforcerVisitor;
 use TYPO3\CMS\Core\TypoScript\Tokenizer\LosslessTokenizer;
-use TYPO3\CMS\Core\Utility\ArrayUtility;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
 use TYPO3\CMS\Core\Utility\RootlineUtility;
 use TYPO3\CMS\Tstemplate\Controller\ActiveTypoScriptController;
@@ -43,6 +43,10 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
     protected array $constants = [];
     //Constants that would be present without easyconf
     protected array $inheritedConstants = [];
+    /** @var array<string, string> Constants indexed by their dotted path */
+    protected array $flatConstants = [];
+    /** @var array<string, string> Inherited constants indexed by their dotted path */
+    protected array $flatInheritedConstants = [];
 
     public function __construct(
         private readonly SysTemplateRepository $sysTemplateRepository,
@@ -63,7 +67,9 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
     protected function initializeActivePageProperties(array $rootLine): void
     {
         $this->rootPageUid = $rootLine[0]['uid'] ?? 0;
-        $this->constants = $this->getConstantsForRootLine($rootLine);
+        $constantsAst = $this->getConstantsAstForRootLine($rootLine);
+        $this->constants = GeneralUtility::removeDotsFromTS($constantsAst->toArray());
+        $this->flatConstants = $constantsAst->flatten();
         $this->treeLevel = count($rootLine) - 1;
         $sysTemplateRows = $this->sysTemplateRepository->getSysTemplateRowsByRootline($rootLine);
         $this->templateRow = $sysTemplateRows[count($sysTemplateRows) - 1];
@@ -73,6 +79,7 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
     {
         if (($tokenPos = strpos((string)$this->templateRow['constants'], TypoScriptConstantMapper::TEMPLATE_TOKEN)) === false) {
             $this->inheritedConstants = $this->constants;
+            $this->flatInheritedConstants = $this->flatConstants;
             return;
         }
         try {
@@ -87,7 +94,9 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
 
             $this->updateTemplateConstants($constants);
             $rootLineUtility = GeneralUtility::makeInstance(RootlineUtility::class, $this->pageUid);
-            $this->inheritedConstants = $this->getConstantsForRootLine($rootLineUtility->get());
+            $inheritedConstantsAst = $this->getConstantsAstForRootLine($rootLineUtility->get());
+            $this->inheritedConstants = GeneralUtility::removeDotsFromTS($inheritedConstantsAst->toArray());
+            $this->flatInheritedConstants = $inheritedConstantsAst->flatten();
         } catch (\Exception $e) {
             /**
              * @phpstan-ignore-next-line
@@ -115,6 +124,14 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
      */
     protected function getConstantsForRootLine(array $rootLine): array
     {
+        return GeneralUtility::removeDotsFromTS($this->getConstantsAstForRootLine($rootLine)->toArray());
+    }
+
+    /**
+     * @see ActiveTypoScriptController::indexAction
+     */
+    protected function getConstantsAstForRootLine(array $rootLine): RootNode
+    {
         $sysTemplateRows = $this->sysTemplateRepository->getSysTemplateRowsByRootline($rootLine);
         $constantIncludeTree = $this->treeBuilder->getTreeBySysTemplateRowsAndSite(
             'constants',
@@ -130,8 +147,7 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
         $constantAstBuilderVisitor = GeneralUtility::makeInstance(IncludeTreeCommentAwareAstBuilderVisitor::class);
         $treeTraverserVisitors[] = $constantAstBuilderVisitor;
         $treeTraverser->traverse($constantIncludeTree, $treeTraverserVisitors);
-        $constantsAst = $constantAstBuilderVisitor->getAst();
-        return GeneralUtility::removeDotsFromTS($constantsAst->toArray());
+        return $constantAstBuilderVisitor->getAst();
     }
 
     public function getConstants(): array
@@ -144,22 +160,18 @@ class TypoScriptService implements SingletonInterface, MapperServiceInterface, L
         return $this->inheritedConstants;
     }
 
+    /**
+     * The flat list is used because the array from `getConstants()` can't hold a value and sub nodes for the
+     * same path (e.g. `page.color = red` and `page.color.dark = black`).
+     */
     public function getConstantByPath(string $path): string
     {
-        $result = '';
-        if (ArrayUtility::isValidPath($this->getConstants(), $path, '.')) {
-            $result = ArrayUtility::getValueByPath($this->getConstants(), $path, '.');
-        }
-        return is_string($result) ? $result : '';
+        return $this->flatConstants[$path] ?? '';
     }
 
     public function getInheritedConstantByPath(string $path): string
     {
-        $result = '';
-        if (ArrayUtility::isValidPath($this->getInheritedConstants(), $path, '.')) {
-            $result = ArrayUtility::getValueByPath($this->getInheritedConstants(), $path, '.');
-        }
-        return is_string($result) ? $result : '';
+        return $this->flatInheritedConstants[$path] ?? '';
     }
 
     public function getTemplateRow(): array

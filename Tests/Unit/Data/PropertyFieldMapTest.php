@@ -55,4 +55,15 @@ class PropertyFieldMapTest extends \TYPO3\TestingFramework\Core\Unit\UnitTestCas
         self::assertSame('path.to.fooBar', $propertyFieldMap->getPropertyPath('foo_bar'));
         self::assertSame(null, $propertyFieldMap->getPropertyPath('baz'));
     }
+
+    /**
+     * @test
+     */
+    public function missingColumnsConfigurationIsHandled(): void
+    {
+        $this->resetSingletonInstances = true;
+        unset($GLOBALS['TCA']['tx_easyconf_configuration']['columns']);
+        $propertyFieldMap = new PropertyFieldMap();
+        self::assertNull($propertyFieldMap->getFieldName('path.to.foo'));
+    }
 }
